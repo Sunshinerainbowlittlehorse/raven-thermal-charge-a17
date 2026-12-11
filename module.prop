@@ -1,0 +1,6 @@
+id=raven_thermal_charge_a17
+name=Raven A17 Thermal + GBMS Balanced Assist
+version=1.2.0
+versionCode=120
+author=Local build for Pixel 6 Pro raven
+description=Android 17 thermal configuration plus balanced GBMS charging assist: 16.5W below 60% SOC, 16W below 75%, 15W below 85%, and conservative tapering above 85%. Uses only the battery constant_charge_current_max node and preserves battery, USB, and SoC safety limits.
