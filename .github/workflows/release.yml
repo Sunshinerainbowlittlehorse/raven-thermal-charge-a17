@@ -22,6 +22,16 @@ jobs:
             throw "Tag $env:GITHUB_REF_NAME does not match module version $version"
           }
 
+      - name: Verify charging boundary regressions
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { throw 'Charging regression tests failed' }
+          sh -n service.sh
+          if ($LASTEXITCODE -ne 0) { throw 'Service syntax failed' }
+          sh -n customize.sh
+          if ($LASTEXITCODE -ne 0) { throw 'Installer syntax failed' }
+
       - name: Build module ZIP
         shell: pwsh
         run: .\build-release.ps1 -OutputDirectory dist
