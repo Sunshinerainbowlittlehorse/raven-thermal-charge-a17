@@ -82,4 +82,6 @@ Inspect the resulting ZIP with `7z l` or Python `zipfile` and test its CRC befor
 
 ## Versioning and licensing
 
-Releases use `vMAJOR.MINOR.PATCH` tags matching `module.prop`. Source is provided for inspection. **No reuse, redistribution, or modification license is granted by this repository at this time.** The vendor configuration files originate from the ROM/vendor payload and remain subject to their respective rights and terms; check those terms before redistributing them.
+Releases use `vMAJOR.MINOR.PATCH` tags matching `module.prop`. Pushing a version tag builds the installable ZIP and publishes it with `SHA256SUMS.txt`. Current releases are marked **Pre-release** until real-device validation is sufficient; a successful build is not proof of charging performance or safety. Download the module ZIP from Releases, not GitHub's automatically generated source archive.
+
+Source is provided for inspection. **No reuse, redistribution, or modification license is granted by this repository at this time.** The vendor configuration files originate from the ROM/vendor payload and remain subject to their respective rights and terms; check those terms before redistributing them.
