@@ -43,7 +43,7 @@ while :; do
     esac
     state="$status/$online/$pps/$phase/$fcc/$dc/$health"
     if [ "$1" = --once ] || [ "$state" != "$last" ] || [ "$ticks" -ge 12 ]; then
-        sample="v1.2.1 monitor_only status=$status usb_online=$online pps_online=$pps phase=$phase temp_dC=$temp soc=$soc health=$health"
+        sample="v1.2.2 monitor_only status=$status usb_online=$online pps_online=$pps phase=$phase temp_dC=$temp soc=$soc health=$health"
         sample="$sample battery_uV=$(read_value "$PS/battery/voltage_now") battery_uA_signed=$(read_value "$PS/battery/current_now")"
         sample="$sample usb_uV=$(read_value "$PS/usb/voltage_now") usb_uA=$(read_value "$PS/usb/current_now")"
         sample="$sample demand_uA=$(read_value "$PS/gcpm/constant_charge_current_max") contract_uV=$(read_value "$PS/tcpm-source-psy-i2c-max77759tcpc/voltage_max") contract_uA=$(read_value "$PS/tcpm-source-psy-i2c-max77759tcpc/current_max")"

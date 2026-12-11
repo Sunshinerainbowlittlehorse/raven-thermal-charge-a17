@@ -1,8 +1,17 @@
 # Raven A17 Thermal + Native Adaptive Charging
 
-Pixel 6 Pro（`raven`）Android 17 温控模块，当前版本 **1.2.1（实验版）**。目标是在可接受温升下保留原生快充能力，**不额外限制充电瓦数、不强写充电电流、不修改 USB 供电角色**。
+Pixel 6 Pro（`raven`）Android 17 温控模块，当前版本 **1.2.2（实验修复版）**。目标是在可接受温升下保留原生快充能力，**不额外限制充电瓦数、不强写充电电流、不修改 USB 供电角色**。
 
 仅支持已检查的 vendor 指纹 `google/raven/raven:17/CP3A.261005.002.A1/*`。不是 Google/DerpFest 官方产品，不能承诺绝对安全、21–23W 或固定提速幅度。
+
+## 1.2.1 已撤回：启动故障与修复范围
+
+用户反馈安装 1.2.1 后卡开机，已删除其 GitHub Release 及本地安装包，源码标签仅保留用于追溯。源码检查找到六处 Pixel Thermal HAL 会拒绝的滞回重叠：三个性能虚拟传感器保留了 1.9/1.4°C 滞回，却将相邻阈值间距压到 1/0.5°C。HAL 不只检查阈值递增，还要求 `前一有限 HotThreshold <= 后一有限 HotThreshold - 后一档 HotHysteresis`；不满足会使传感器配置解析失败，上游 HAL 初始化路径会终止进程。
+
+1.2.2 将这三组相应滞回改为 0.9/0.4°C，保留温度阈值、原生充电所有权、充电曲线和 USB 保护。新增与上游 HAL float32 比较一致的双向温度/滞回校验、旧版错误反例回归，并让打包脚本在校验失败时拒绝生成安装包。校验器只覆盖所述约束，不冒充完整目标 HAL 解析器。
+
+这是确定的配置缺陷和卡开机的高度可疑原因；在获得故障设备启动日志之前，不能确认它是唯一故障原因。修复后的冷启动、目标 HAL 加载和桌面进入必须另行验证，测试及 CI 通过不等于实机启动通过。**仍在卡开机的设备应先用 KSU 安全模式禁用本模块，不要靠反复刷包、格式化 Data、切槽或刷错引导镜像救援。**
+
 
 ## 1.2.0 为什么没有起作用
 
@@ -41,6 +50,8 @@ FCC 请求阶梯为 `[0,1,2,3,4,4,4]`，power-link floor 为 `[0,0,1,2,3,4,4]`�
 冷却状态不是瓦数。近似公开 GS101 BMS 源码及实机 DT（5A/4A/2.5A/1A，max_state=4）对应：state 0 释放热控投票，1/2/3 分别为 4A/2.5A/1A，4 为隐式 0A。**不能把 state 4 解释为 1A；公开源码未证明与当前 A17 内核逐字一致。** 保留 `dc_icl`、`wlc_fcc` 的绑定和状态表；它们涉及无线充电，不把 `dc_icl` 误当成通用有线 PPS 输入限流器。USB `usbc-port` 保护及所有 USB 传感器保持原样。
 
 性能虚拟传感器恢复原始 critical/emergency/shutdown 档位（46.5/52/55°C，CPU/GPU 原始 140 哨兵保留），并使有限阈值有序。仍适度延后低等级性能温控，因此并非全原厂温控。
+
+1.2.2 同时修正上述性能曲线的滞回，使严重档 0.9°C、危急档 0.4°C 与 1/0.5°C 的阈值间距兼容；不能只检查数值递增。充电曲线的原有 1.9°C 滞回未改变。
 
 ### 55°C 安全边界
 
@@ -96,15 +107,17 @@ su -c 'for n in fcc dc_icl wlc_fcc usbc-port; do echo "$n"; cat /dev/thermal/cde
 - `customize.sh`：兼容性检查、模块执行权限。
 - `tests/test_module.py`：服务边界、只读性、配置一致性与安装器回归。
 - `build-release.ps1`：仅打包必要模块文件；测试、Git 和临时产物不入包。
+- `tools/validate_thermal.py`：独立的 HAL 阈值／滞回窗口校验；打包前强制执行，工具本身不进入安装包。
 
 ```powershell
 python -B -m unittest discover -s tests -v
+python -B tools/validate_thermal.py
 sh -n service.sh
 sh -n customize.sh
 .\build-release.ps1 -OutputDirectory 'D:\downloads\Thermal\output'
 ```
 
-本次新增 `1.2.1` 提交与标签，保留既有历史；以后每次修复增加 PATCH（1.2.2、1.2.3），不重写已发布版本标签。Release 标为实验版并附 SHA256SUMS.txt。本地沙箱、打包成功不代表完整充电周期或 reboot/HAL 挂载已经验证，发布说明必须区分。
+本次新增 `1.2.2` 修复提交与标签，保留源代码历史；1.2.1 安装包已撤回。以后每次修复增加 PATCH（1.2.3、1.2.4），不重写已发布版本标签。Release 标为实验版并附 SHA256SUMS.txt。本地语义校验、沙箱、打包成功不代表冷启动/HAL 加载已经验证，发布说明必须区分。
 
 ## 参考源码与局限
 

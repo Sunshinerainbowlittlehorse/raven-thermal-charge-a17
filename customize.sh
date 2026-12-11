@@ -8,6 +8,6 @@ case "$fingerprint" in
 esac
 [ -r /vendor/etc/thermal_info_config.json ] || abort "Vendor thermal config missing"
 [ -r /vendor/etc/thermal_info_config_charge.json ] || abort "Vendor charging config missing"
-ui_print "Raven A17 Thermal + Native Adaptive Charging 1.2.1"
+ui_print "Raven A17 Thermal + Native Adaptive Charging 1.2.2"
 ui_print "Native PD/PPS, JEITA and CV; service is read-only. No wattage cap."
 chmod 0755 "$MODPATH/service.sh"

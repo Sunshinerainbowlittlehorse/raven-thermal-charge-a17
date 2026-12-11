@@ -1,6 +1,14 @@
 # Changelog
 
-## v1.2.1 — Native charger-adaptive policy
+## v1.2.2 — Fix HAL hysteresis overlap after reported boot failure
+
+- Correct six overlapping hot-threshold release windows in VIRTUAL-SKIN, VIRTUAL-SKIN-HINT and VIRTUAL-SKIN-CPU-GPU: use 0.9/0.4°C hysteresis for the narrowed 1/0.5°C gaps.
+- Keep the existing temperature thresholds, charging policy, native GBMS ownership and USB protections; do not raise safety limits to hide the parser error.
+- Validate both HAL profiles' next-finite hot/cold threshold and hysteresis comparisons with float32 precision. Refuse packaging on semantic errors and add regression cases reproducing all six withdrawn-version failures.
+- Withdraw v1.2.1's Release and installable assets after the boot-hang report. Parsing failure is confirmed in the source configuration; attribution of the complete device failure awaits startup logs.
+- Experimental fix: build/CI checks do not prove an actual device boot, HAL readiness or charge-cycle safety. Recover by disabling the module first; no data wipe or slot switch is required by this fix.
+
+## v1.2.1 — WITHDRAWN: reported boot failure
 
 - Remove the inactive direct-current writer and every artificial wattage/SOC cap; native GBMS owns PD/PPS negotiation, JEITA, CV, health and termination.
 - Replace the service with read-only, bounded telemetry and a non-mutating `--once` diagnostic. Missing optional nodes are reported as unavailable, not fatal; no guessed fallback or fake current readback.

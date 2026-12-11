@@ -20,6 +20,12 @@ if ($Properties['version'] -notmatch '^\d+\.\d+\.\d+$') {
     throw "version must be MAJOR.MINOR.PATCH: $($Properties['version'])"
 }
 
+# JSON syntax alone does not validate Pixel HAL hysteresis windows.
+& python -B (Join-Path $ModuleRoot 'tools/validate_thermal.py')
+if ($LASTEXITCODE -ne 0) {
+    throw 'Thermal HAL configuration validation failed; refusing to build'
+}
+
 $Required = @(
     'META-INF/com/google/android/update-binary',
     'META-INF/com/google/android/updater-script',

@@ -6,9 +6,12 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = shutil.which('sh')
+sys.path.insert(0, str(ROOT / 'tools'))
+from validate_thermal import validate_config
 
 
 @unittest.skipUnless(SHELL, 'POSIX sh is required (Git for Windows or Linux)')
@@ -160,6 +163,7 @@ class ThermalTests(unittest.TestCase):
                    ('thermal_info_config.json', 'thermal_info_config_charge.json')]
         curves = []
         for cfg in configs:
+            self.assertEqual(validate_config(cfg), [], 'Pixel HAL must accept every hysteresis window')
             by_name = {s['Name']: s for s in cfg['Sensors']}
             self.assertEqual(by_name['battery']['HotThreshold'][-1], '60.0')
             charge = by_name['VIRTUAL-SKIN-CHARGE']
@@ -183,6 +187,37 @@ class ThermalTests(unittest.TestCase):
             self.assertEqual(usb['Coefficient'], ['40000', '4500', '9000'])
             self.assertEqual(usb['BindedCdevInfo'][0]['LimitInfo'], [0, 0, 0, 0, 1, 1, 1])
         self.assertEqual(curves[0], curves[1])
+
+    def test_rejects_withdrawn_performance_hysteresis_windows(self):
+        # v1.2.1 had sorted thresholds but six invalid release windows.
+        sensors = []
+        for name, thresholds in (
+            ('VIRTUAL-SKIN', ['NAN', 43, 45, 46, 46.5, 52, 55]),
+            ('VIRTUAL-SKIN-HINT', ['NAN', 41, 45, 46, 46.5, 52, 55]),
+            ('VIRTUAL-SKIN-CPU-GPU', ['NAN', 41, 45, 46, 46.5, 52, 140]),
+        ):
+            sensors.append({'Name': name, 'HotThreshold': thresholds,
+                            'HotHysteresis': [0, 1.9, 1.9, 1.9, 1.4, 1.9, 1.9]})
+        errors = validate_config({'Sensors': sensors})
+        self.assertEqual(len(errors), 6)
+        for name in ('VIRTUAL-SKIN', 'VIRTUAL-SKIN-HINT', 'VIRTUAL-SKIN-CPU-GPU'):
+            self.assertEqual(sum(name + ' Hot' in error for error in errors), 2)
+
+    def test_hal_next_finite_boundary_equality_and_invalid_entries(self):
+        for direction, thresholds in (
+            ('Hot', ['NAN', 43, 'NAN', 45, 'NAN', 'NAN', 'NAN']),
+            ('Cold', ['NAN', 45, 'NAN', 43, 'NAN', 'NAN', 'NAN']),
+        ):
+            sensor = {'Name': 'fixture', direction + 'Threshold': thresholds,
+                      direction + 'Hysteresis': [0, 0, 0, 2, 0, 0, 0]}
+            self.assertEqual(validate_config({'Sensors': [sensor]}), [])
+            sensor[direction + 'Hysteresis'][3] = 2.1
+            self.assertEqual(len(validate_config({'Sensors': [sensor]})), 1)
+            sensor[direction + 'Hysteresis'][3] = 'NAN'
+            self.assertEqual(len(validate_config({'Sensors': [sensor]})), 1)
+            sensor[direction + 'Hysteresis'] = [0]
+            self.assertEqual(len(validate_config({'Sensors': [sensor]})), 1)
+
 
 
 @unittest.skipUnless(SHELL, 'POSIX sh is required')
