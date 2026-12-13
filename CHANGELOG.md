@@ -1,4 +1,12 @@
 # Changelog
+## v1.2.3 — Experimental performance release with emergency protection
+
+- Remove routine skin CPU/GPU PID and hard-limit requests, ordinary thermal power hints and TPU throttling; keep the 52°C skin emergency and 55°C shutdown boundary, original emergency cooling states and cellular protection.
+- Release wired FCC at ordinary skin severities with `[0,0,0,0,0,4,4]` in both profiles. Remove only FCC power-link/floor logic; retain wireless `dc_icl`/`wlc_fcc`, USB, native JEITA/CV, charger negotiation and hardware protection.
+- Keep service telemetry read-only with no artificial watt/SOC caps or USB-role writes. Add real display/Qi/quiet/USB thermal-zone inputs and CPU/GPU cooling states; log performance-state transitions.
+- Regress the observed 45–47°C limiting range, 52/55°C emergency behavior, optional telemetry, read-only actuator fixtures and the withdrawn hysteresis failures. Keep semantic validation mandatory before packaging.
+- Higher heat, battery aging and thermal-shutdown risk: this is not a routine-use recommendation, an unconditional unlock, an 18W/23W guarantee or a claim of completed real-device boot/charge validation. The logged 5V contract is a separate limitation.
+
 
 ## v1.2.2 — Fix HAL hysteresis overlap after reported boot failure
 

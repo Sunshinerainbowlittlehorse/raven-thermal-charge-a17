@@ -1,6 +1,6 @@
 id=raven_thermal_charge_a17
-name=Raven A17 Thermal + Native Adaptive Charging
-version=1.2.2
-versionCode=122
+name=Raven A17 Performance Release + Native Charging
+version=1.2.3
+versionCode=123
 author=Local build for Pixel 6 Pro raven
-description=Raven A17 balanced thermal overlay. Native GBMS owns charger negotiation, JEITA and CV; no module wattage cap or sysfs current/USB-role writes. Includes read-only diagnostics. Experimental, no guaranteed charging rate.
+description=Experimental performance profile: removes routine skin PID/hard limits and wired FCC throttling below the retained 52C skin emergency boundary. Native GBMS JEITA/CV, USB, wireless and shutdown protections retained. Higher heat risk; no power or USB-role writes, no guaranteed speed.

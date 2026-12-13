@@ -22,6 +22,7 @@ class MonitorTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.ps = self.root / 'power_supply'
         self.cdev = self.root / 'cooling'
+        self.tz = self.root / 'thermal_zones'
         self.log = self.root / 'monitor.log'
         self.role = self.root / 'power_role'
         self.role.write_text('source [sink]\n', newline='\n')
@@ -42,11 +43,21 @@ class MonitorTests(unittest.TestCase):
             f = self.cdev / name / 'cur_state'
             f.parent.mkdir(parents=True)
             f.write_text('0\n', newline='\n')
+        for name in ('thermal-cpufreq-0', 'thermal-cpufreq-1', 'thermal-cpufreq-2', 'thermal-gpufreq-0'):
+            f = self.cdev / name / 'cur_state'
+            f.parent.mkdir(parents=True)
+            f.write_text('0\n', newline='\n')
+        for name, value in (('disp_therm', 43000), ('qi_therm', 46000), ('quiet_therm', 39000),
+                            ('usb_pwr_therm', 40000), ('usb_pwr_therm2', 41000)):
+            f = self.tz / name / 'temp'
+            f.parent.mkdir(parents=True)
+            f.write_text(str(value) + '\n', newline='\n')
         self.source = (ROOT / 'service.sh').read_text(encoding='utf-8')
         for old, new in {
             '/data/local/tmp/raven_thermal_charge_a17.log': self.log.as_posix(),
             '/sys/class/power_supply': self.ps.as_posix(),
             '/dev/thermal/cdev-by-name': self.cdev.as_posix(),
+            '/dev/thermal/tz-by-name': self.tz.as_posix(),
             '/sys/class/typec/port0/power_role': self.role.as_posix(),
         }.items():
             self.source = self.source.replace(old, new)
@@ -99,6 +110,36 @@ class MonitorTests(unittest.TestCase):
                     self.assertIn(f'health={health}', out)
                     self.assertIn(f'temp_dC={temp or "unavailable"} ', out)
                     self.assertIn(f'status={status or "unavailable"} ', out)
+
+    def test_surface_temperatures_and_cpu_gpu_states_are_read_only_and_optional(self):
+        (self.cdev / 'thermal-cpufreq-2/cur_state').write_text('4\n', newline='\n')
+        before = self.snapshots()
+        out = self.run_service().stdout
+        self.assertIn('disp_mC=43000 qi_mC=46000 quiet_mC=39000 usb1_mC=40000 usb2_mC=41000', out)
+        self.assertIn('cpu0_state=0 cpu1_state=0 cpu2_state=4 gpu_state=0', out)
+        self.assertEqual(before, self.snapshots())
+        (self.tz / 'disp_therm/temp').unlink()
+        (self.cdev / 'thermal-gpufreq-0/cur_state').unlink()
+        out = self.run_service().stdout
+        self.assertIn('disp_mC=unavailable', out)
+        self.assertIn('gpu_state=unavailable', out)
+        self.assertFalse(self.log.exists())
+
+    def test_cpu_throttle_transitions_are_logged_without_waiting_for_heartbeat(self):
+        target = shlex.quote((self.cdev / 'thermal-cpufreq-2/cur_state').as_posix())
+        prefix = f'''n=0
+sleep() {{
+ n=$((n+1))
+ case "$n" in
+  1) printf '4\\n' > {target} ;;
+  2) printf '0\\n' > {target} ;;
+  3) exit 0 ;;
+ esac
+}}
+'''
+        self.run_service(prefix, once=False)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual([line.split('cpu2_state=')[1].split()[0] for line in lines], ['0', '4', '0'])
 
     def test_missing_readonly_and_lower_native_demand_are_nonfatal(self):
         # Old battery/constant_charge_current_max intentionally never exists.
@@ -172,9 +213,15 @@ class ThermalTests(unittest.TestCase):
             self.assertEqual(charge['HotThreshold'], ['NAN', '43.0', '45.0', '47.0', '49.0', '52.0', '55.0'])
             self.assertEqual((charge['PollingDelay'], charge['PassiveDelay']), (5000, 2000))
             fcc = next(c for c in charge['BindedCdevInfo'] if c['CdevRequest'] == 'fcc')
-            self.assertEqual(fcc['LimitInfo'], [0, 1, 2, 3, 4, 4, 4])
-            self.assertEqual(fcc['CdevFloorWithPowerLink'], [0, 0, 1, 2, 3, 4, 4])
-            for c in charge['BindedCdevInfo']:
+            self.assertEqual(fcc, {'CdevRequest': 'fcc', 'LimitInfo': [0, 0, 0, 0, 0, 4, 4]})
+            # Wireless remains protected; removal of a wired cap must not uncap the coil.
+            dc = next(c for c in charge['BindedCdevInfo'] if c['CdevRequest'] == 'dc_icl')
+            wlc = next(c for c in charge['BindedCdevInfo'] if c['CdevRequest'] == 'wlc_fcc')
+            self.assertEqual(dc['LimitInfo'], [0, 1, 2, 3, 4, 4, 4])
+            self.assertEqual(wlc['LimitInfo'], [0, 3, 3, 4, 5, 5, 5])
+            self.assertTrue(dc['ThrottlingWithPowerLink'])
+            self.assertTrue(wlc['ThrottlingWithPowerLink'])
+            for c in (dc, wlc):
                 self.assertTrue(all(a <= b for a, b in zip(c['CdevFloorWithPowerLink'], c['LimitInfo'])))
             for sensor in cfg['Sensors']:
                 finite = [float(t) for t in sensor.get('HotThreshold', []) if str(t) != 'NAN']
@@ -187,6 +234,48 @@ class ThermalTests(unittest.TestCase):
             self.assertEqual(usb['Coefficient'], ['40000', '4500', '9000'])
             self.assertEqual(usb['BindedCdevInfo'][0]['LimitInfo'], [0, 0, 0, 0, 1, 1, 1])
         self.assertEqual(curves[0], curves[1])
+
+    def test_logged_skin_range_no_longer_limits_wired_charge_or_performance(self):
+        cfg = json.loads((ROOT / 'system/vendor/etc/thermal_info_config.json').read_text())
+        sensors = {s['Name']: s for s in cfg['Sensors']}
+        targets = ('VIRTUAL-SKIN', 'VIRTUAL-SKIN-HINT', 'VIRTUAL-SKIN-CPU', 'VIRTUAL-SKIN-CPU-GPU')
+        for name in targets:
+            s = sensors[name]
+            self.assertEqual(s['HotThreshold'][:5], ['NAN'] * 5, name)
+            self.assertNotIn('PIDInfo', s, name)
+            self.assertEqual((s['PollingDelay'], s['PassiveDelay']), (5000, 2000), name)
+            for bind in s.get('BindedCdevInfo', []):
+                self.assertEqual(set(bind), {'CdevRequest', 'LimitInfo'})
+                self.assertEqual(bind['LimitInfo'][:5], [0] * 5)
+                self.assertGreater(bind['LimitInfo'][5], 0)
+            for temp in (39.0, 43.0, 45.5, 47.0, 49.0, 51.9):
+                severity = max([0] + [i for i, t in enumerate(s['HotThreshold'])
+                                      if str(t) != 'NAN' and temp >= float(t)])
+                self.assertEqual(severity, 0, (name, temp))
+            for temp in (52.0, 55.0):
+                severity = max([0] + [i for i, t in enumerate(s['HotThreshold'])
+                                      if str(t) != 'NAN' and temp >= float(t)])
+                self.assertGreaterEqual(severity, 5, (name, temp))
+                expected = {'tpu_cooling': 5, 'thermal-cpufreq-0': 10,
+                            'thermal-cpufreq-1': 13, 'thermal-cpufreq-2': 16,
+                            'thermal-gpufreq-0': 11}
+                for bind in s.get('BindedCdevInfo', []):
+                    self.assertEqual(bind['LimitInfo'][severity], expected[bind['CdevRequest']])
+        self.assertTrue(sensors['VIRTUAL-SKIN']['Monitor'])
+        self.assertTrue(sensors['VIRTUAL-SKIN-HINT']['SendPowerHint'])
+        self.assertEqual(sensors['VIRTUAL-SKIN']['HotThreshold'][-1], '55.0')
+        self.assertEqual(sensors['cellular-emergency']['HotThreshold'][5], '54.0')
+        for profile in ('thermal_info_config.json', 'thermal_info_config_charge.json'):
+            cfg = json.loads((ROOT / 'system/vendor/etc' / profile).read_text())
+            charge = next(s for s in cfg['Sensors'] if s['Name'] == 'VIRTUAL-SKIN-CHARGE')
+            limit = next(c['LimitInfo'] for c in charge['BindedCdevInfo'] if c['CdevRequest'] == 'fcc')
+            for temp, expected in ((39.0, 0), (43.0, 0), (45.5, 0), (47.0, 0),
+                                   (49.0, 0), (51.9, 0), (52.0, 4), (55.0, 4)):
+                severity = max([0] + [i for i, t in enumerate(charge['HotThreshold'])
+                                      if str(t) != 'NAN' and temp >= float(t)])
+                self.assertEqual(limit[severity], expected, (profile, temp))
+        # Retained emergency release: cool below 52 - 1.9 = 50.1C before releasing.
+        self.assertAlmostEqual(float(charge['HotThreshold'][5]) - charge['HotHysteresis'][5], 50.1)
 
     def test_rejects_withdrawn_performance_hysteresis_windows(self):
         # v1.2.1 had sorted thresholds but six invalid release windows.

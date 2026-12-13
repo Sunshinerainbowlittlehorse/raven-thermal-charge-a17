@@ -1,113 +1,92 @@
-# Raven A17 Thermal + Native Adaptive Charging
+# Raven A17 Performance Release + Native Charging
 
-Pixel 6 Pro（`raven`）Android 17 温控模块，当前版本 **1.2.2（实验修复版）**。目标是在可接受温升下保留原生快充能力，**不额外限制充电瓦数、不强写充电电流、不修改 USB 供电角色**。
+**1.2.3：激进性能释放实验版，仅 Pixel 6 Pro（`raven`）Android 17。** 取消日常虚拟皮肤温度造成的 CPU/GPU PID 限频及有线充电降流；保留紧急保护，不强写电流、不更改 USB 供电角色。
 
-仅支持已检查的 vendor 指纹 `google/raven/raven:17/CP3A.261005.002.A1/*`。不是 Google/DerpFest 官方产品，不能承诺绝对安全、21–23W 或固定提速幅度。
+> **这不是安全认证或日常使用推荐。** 取消提前降频／降流会增加表面温度、耗电、电池老化和高温关机风险。52°C 是虚拟模型的紧急边界，不是建议工作温度，也不是保证外壳温度安全的上限。感到烫手、温度快速升高或充电异常时立即停止负载／断开充电，禁用本模块并重启。保留已知可启动的 1.2.2 和 KSU 安全模式恢复路径。不要用高负载充电或人为加热来测试紧急阈值。
 
-## 1.2.1 已撤回：启动故障与修复范围
+仅支持已检查的 vendor 指纹 `google/raven/raven:17/CP3A.261005.002.A1/*`。不是 Google／DerpFest 官方产品，不能保证绝对安全、不卡开机、18W／23W 或固定提速幅度。
 
-用户反馈安装 1.2.1 后卡开机，已删除其 GitHub Release 及本地安装包，源码标签仅保留用于追溯。源码检查找到六处 Pixel Thermal HAL 会拒绝的滞回重叠：三个性能虚拟传感器保留了 1.9/1.4°C 滞回，却将相邻阈值间距压到 1/0.5°C。HAL 不只检查阈值递增，还要求 `前一有限 HotThreshold <= 后一有限 HotThreshold - 后一档 HotHysteresis`；不满足会使传感器配置解析失败，上游 HAL 初始化路径会终止进程。
+## 1.2.3 取消了什么
 
-1.2.2 将这三组相应滞回改为 0.9/0.4°C，保留温度阈值、原生充电所有权、充电曲线和 USB 保护。新增与上游 HAL float32 比较一致的双向温度/滞回校验、旧版错误反例回归，并让打包脚本在校验失败时拒绝生成安装包。校验器只覆盖所述约束，不冒充完整目标 HAL 解析器。
+1.2.2 实测中，虚拟皮肤约 45–47°C 已触发 CPU PID 和 FCC state 2/3；即使电池约 39–40°C、SOC 只有 19%–29%，原生需求也曾被热控压至 1A。新的配置不是再把日常阈值加几度，而是移除这段控制路径：
 
-这是确定的配置缺陷和卡开机的高度可疑原因；在获得故障设备启动日志之前，不能确认它是唯一故障原因。修复后的冷启动、目标 HAL 加载和桌面进入必须另行验证，测试及 CI 通过不等于实机启动通过。**仍在卡开机的设备应先用 KSU 安全模式禁用本模块，不要靠反复刷包、格式化 Data、切槽或刷错引导镜像救援。**
+- `VIRTUAL-SKIN-CPU`、`VIRTUAL-SKIN-CPU-GPU`：删除 PID、功率预算、PID 权重、步进和 ceiling 配置，改为仅在紧急档生效的硬限制。日常档不再提交 CPU/GPU 限频请求。
+- `VIRTUAL-SKIN`：取消普通档的热状态通知和 TPU 限频，保留传感器、统计、52°C 紧急档及 55°C shutdown 档。
+- `VIRTUAL-SKIN-HINT`：普通档不发送热降频提示；52/55°C 紧急提示继续保留。
+- 两份配置的有线 `fcc`：`LimitInfo` 改为 `[0,0,0,0,0,4,4]`，删除 FCC 的 power-link／floor 机制，不再因为屏幕、Qi 温度模型和系统负载在 43–49°C 档压到 4A/2.5A/1A。
+- **无线 `dc_icl`／`wlc_fcc` 保护不解除**，不能把有线性能释放等同于无线线圈也可无限发热。
 
+## 仍然保留的边界
 
-## 1.2.0 为什么没有起作用
+| 机制 | 1.2.3 行为 |
+| --- | --- |
+| 主虚拟皮肤、性能提示 | 普通阈值为 NAN，52°C 紧急档／55°C shutdown 档保留 |
+| CPU/GPU/TPU | 低于虚拟皮肤 52°C，无该皮肤控制器的限频请求；达到 52°C 恢复原紧急冷却状态 |
+| 有线 FCC | 低于虚拟充电皮肤 52°C 不由该控制器降流；52°C 请求 state 4（停止），55°C 继续保持 |
+| 紧急档释放 | 沿用 1.9°C 滞回；降至约 50.1°C 以下再释放，并非 52°C 附近反复开关 |
+| 原生 GBMS | PD/PPS、JEITA、CV、高 SOC 收尾、健康策略、终止控制保持原生所有权 |
+| 电池 JEITA | 实机 DT 上边界 `550`（55.0°C）不修改；不伪造温度、不禁用原生投票 |
+| Raw-battery HAL | 原 60°C shutdown 配置不变；不是把它当作正常工作温度 |
+| USB／无线／蜂窝 | 全部保持 1.2.2 的传感器、绑定、状态表与保护 |
+| 芯片硬件／内核 | 不修改 TjMax、寄存器、原生冷却策略或 CPU/GPU 超频接口 |
 
-实机日志证实旧服务在启动后立即退出：
+性能传感器的原始 140°C 末档哨兵保留，但其 52°C 紧急限频已生效，主皮肤 55°C shutdown 仍在；不能将 140°C 误解为允许外壳或电池到 140°C。配置的 5s／2s 轮询间隔也不是紧急动作延迟保证。
 
-```text
-DISABLED: battery constant_charge_current_max node is absent
-```
+这仅移除**指定 HAL 虚拟皮肤控制器**的日常限制，不会解除原生 JEITA、芯片自保护、其它内核热控、系统／应用调度或 USB 保护。不能承诺始终满频或 FCC 绝不非零。达到紧急阈值时降频／停止充电是预期行为。
 
-`battery` 提供只读的 `constant_charge_current`，但没有旧脚本要求的 `constant_charge_current_max`。因此此前约 14W 的读数和 21%→85%、69 分钟、+9.3Wh（约 8.1W 电池侧平均功率）不能归因于充电辅助脚本。
+## 充电器兼容：不设人工瓦数上限
 
-即便将路径替换成可写的 `gcpm/constant_charge_current_max` 也不安全：该入口位于原生 MSC 电流投票之后，外部反复强写会与原生 JEITA、健康策略和 CV 需求竞争；读回值是缓存需求，不是实测电流。旧服务还存在停止后变成 `Not charging` 就无法恢复、缺少独立投票释放、传感器故障被伪装成正常值、日志无运行期上限等问题。**1.2.1 删除了这套写入控制，而不是增加更多猜测节点。**
+没有 16.5W／15W／12W／6W 人工上限，也没有自定义 SOC 封顶。18W、30W、65W、100W PD/PPS 适配器均交由原生 GBMS 协商；手机不会因为充电头铭牌 100W 就吸收 100W。原生 CV／健康控制可以在高电量或不合适的温度降低电流，这部分不绕过。
 
-本次只读采样中 FCC/DC 冷却状态从开机起全部是 0，没有证据表明热控限制了该次充电。连接电脑时读到 5V/3A、PPS 未激活，不代表之前墙充时的协商状态；要定位 18W 适配器的瓶颈，应在墙充环境使用无线 ADB 和 USB 功率计采样。温度越充越低也不能证明可安全强推高 SOC 电流。
+保留下来的 1.2.2 日志中是 5V 合同、PPS 未激活。**解除 FCC 热控不能将 5V 自动变成 9V/PPS**，也不能保证获得 18W／21–23W。需在墙充连接下分别核查适配器协议、线材和真实合同；电脑 USB 供电状态不能代替墙充实测。
 
-## 架构与兼容充电器
+## 诊断服务和供电角色安全
 
-1. **GBMS/内核**：原生协商 PD/PPS，选择普通充电器或 charge pump，执行最小值投票、JEITA 温区、健康策略、恒流/恒压与终止控制。
-2. **Thermal HAL**：加载两份 vendor JSON，按虚拟皮肤温度提出冷却状态投票。仅修改明确的温控阶梯，不抢 HAL 的 `cur_state` 所有权。
-3. **service.sh**：只读诊断。缺失遥测显示 `unavailable`，温度异常显示 `sensor_fault`，不会因为某个电流节点缺失退出。无充电控制、无 sysfs 写入、无权限修改。
+`service.sh` **只读遥测，只有日志文件写入**。没有 sysfs、电流、电压、冷却设备、TCPM、`power_role`、`dual_role`、OTG、boost、驱动模式或硬件寄存器写入。安装器只给模块自身脚本设置执行权限。此边界排除了模块主动请求反向供电的写入路径，不承诺其它模块、系统或硬件不会改变角色。
 
-没有 16.5W、15W 等人工上限，也不设置电量阶梯上限。18W 与 30W/65W/100W PD/PPS 适配器均由原生协商处理；大功率铭牌不代表手机可吸收对应功率，所需协议、线材、电量、温度和电池状态仍必须满足。低温低电量时模块不额外限制可用功率。高电量由原生电压/电流/温度与 CV 算法连续收尾，不再套第二套 SOC 阶梯，也不保证所有时刻数学意义上的线性降流。
+- 不依赖不存在的 `battery/constant_charge_current_max`，缺失节点记录 `unavailable` 而不退出。
+- 不强写可写的 `gcpm/constant_charge_current_max`：它位于原生投票下游，读回是缓存需求，不是实测电流。
+- `--once` 输出一行后退出，**不写日志**；后台约每 60s 和状态变化时采样，日志轮换到 `.log.1`，约两个 64KiB 文件加单行余量。
+- 新增 `disp_mC`、`qi_mC`、`quiet_mC`、`usb1_mC`、`usb2_mC`（毫摄氏度）与 `cpu0_state`／`cpu1_state`／`cpu2_state`／`gpu_state`。CPU/GPU 状态变化会触发记录。
+- 这些是实际温区输入及 cooling 状态，不伪称直接测得完整虚拟皮肤模型。精确虚拟温度及投票来源看 Thermal HAL dump。
+- `temp_dC` 为电池 0.1°C 温度。`health=native` 仅表示脚本未发现其定义的电池温度故障，**不表示整机凉、不降频或安全**。
+- `battery_uA_signed` 保留符号；`battery_uV × 净电池电流 / 10^12` 是电池侧净功率，不是 USB 输入功率。`contract_*` 是协商能力、`demand_uA` 是缓存需求，都不能当作实测功率。
 
-## 热控配置
+## 安装与回滚
 
-两份 JSON 的 `VIRTUAL-SKIN-CHARGE` 保持相同策略：
+1. 确认 raven／Android 17 API 37／vendor 指纹匹配，安装器会拒绝未知组合。
+2. 不与其它热控覆盖、强写电流或停用 thermal HAL 的模块叠加。
+3. 保留已知可启动版本、原始引导备份及 KSU 安全模式恢复方式。
+4. 在 KSU/Magisk 安装 **Release 附件 ZIP**，同 ID `raven_thermal_charge_a17` 可覆盖更新，再重启。不要刷 GitHub 自动生成的 Source code.zip。
+5. 本版本未替用户安装或重启；构建／CI 通过不等于 1.2.3 实机冷启动或完整充电测试通过。
+6. 异常时禁用模块并重启。卡开机优先用 KSU 安全模式禁用；不要通过格式化 Data、切槽位、重新上锁来解决模块配置问题。
 
-```json
-"HotThreshold": ["NAN", "43.0", "45.0", "47.0", "49.0", "52.0", "55.0"],
-"PollingDelay": 5000,
-"PassiveDelay": 2000
-```
+## 实机验收
 
-FCC 请求阶梯为 `[0,1,2,3,4,4,4]`，power-link floor 为 `[0,0,1,2,3,4,4]`。相比原始 A17 的 39°C 起点、直接 state 2，允许较温和的前段减速；相比旧模块 47°C 起点则更早温控。它不是“永远高功率”的去温控方案。
-
-冷却状态不是瓦数。近似公开 GS101 BMS 源码及实机 DT（5A/4A/2.5A/1A，max_state=4）对应：state 0 释放热控投票，1/2/3 分别为 4A/2.5A/1A，4 为隐式 0A。**不能把 state 4 解释为 1A；公开源码未证明与当前 A17 内核逐字一致。** 保留 `dc_icl`、`wlc_fcc` 的绑定和状态表；它们涉及无线充电，不把 `dc_icl` 误当成通用有线 PPS 输入限流器。USB `usbc-port` 保护及所有 USB 传感器保持原样。
-
-性能虚拟传感器恢复原始 critical/emergency/shutdown 档位（46.5/52/55°C，CPU/GPU 原始 140 哨兵保留），并使有限阈值有序。仍适度延后低等级性能温控，因此并非全原厂温控。
-
-1.2.2 同时修正上述性能曲线的滞回，使严重档 0.9°C、危急档 0.4°C 与 1/0.5°C 的阈值间距兼容；不能只检查数值递增。充电曲线的原有 1.9°C 滞回未改变。
-
-### 55°C 安全边界
-
-- 实机 DT 的充电温区上边界为 `550`；近似公开 BMS 源码在 `temp >= 上边界` 时通过原生 JEITA 投票请求 0A。模块**不改动或绕过**该温区、投票、CV 电压、健康策略和温度读数。
-- 原始 HAL 的 raw-battery `60°C` shutdown 阈值保留。它与 GBMS 的 `55°C` 停止充电是两种机制；本版不会偷偷新增“55°C 关机”。虚拟皮肤传感器末档 55°C 也不等同 raw-battery 温度。
-- 诊断服务检测到 ≥55°C 只报告 `hot_native_protection_required`，**不是脚本已成功停止充电的证明**。传感器故障只报告故障，无法代替内核保护。未对实机加热测试，不能声称硬件安全认证。
-- 5s/2s 是配置的轮询间隔，不是停止动作的最大延迟保证。
-
-## 实机节点（只读诊断清单）
-
-| 接口 | 探针结果 | 模块处理 |
-| --- | --- | --- |
-| `battery/constant_charge_current_max` | 不存在 | 不依赖、不回退强写 |
-| `battery/constant_charge_current` | 只读 | 不修改 |
-| `gcpm/constant_charge_current_max` | root 可写；缓存需求 | 仅读取作诊断，不把需求当实测 |
-| `pca9468-mains/constant_charge_current_max` | root 可写；采样时未激活 | 不直接操作离线 charge pump |
-| `gcpm/current_max`、`main-charger/current_max` | root 可写 | 不覆盖原生限流 |
-| `usb/current_max`、`usb/input_current_limit` | 只读 | 不 chmod、不写入 |
-| `tcpm-source-psy-*/{online,current_now,voltage_now}` | 某些字段可写，属于协议控制 | **禁止写入**，只读取能力/协议状态 |
-| `/dev/thermal/cdev-by-name/{fcc,dc_icl,wlc_fcc,usbc-port}` | 存在，max 4/4/5/1 | 脚本只读；HAL 保持控制 |
-| Type-C `power_role` | 实机 `source [sink]` | 只读记录，不请求角色交换 |
-
-**整个 shell 服务只有日志文件写入**，无 `power_role`/`dual_role`/OTG/boost/TCPM/电源模式或硬件寄存器写入。安装器只给模块内 `service.sh` 设置执行权限。此边界排除了模块主动触发反向供电的路径，不承诺外部系统、硬件或其它模块不会改变角色。
-
-## 安装、更新与回滚
-
-1. 确认设备、系统和 vendor 指纹匹配；安装器会拒绝非 raven、非 API 37 或未知指纹。
-2. 保留已知可启动的模块、原始引导镜像和 KSU 安全模式恢复方法。
-3. 不与其它 `thermal_info_config*.json` 覆盖或强写 GBMS 的充电服务叠加。
-4. 在 KSU/Magisk 安装 **Release 附件 ZIP**，同 ID `raven_thermal_charge_a17` 可覆盖更新，然后重启。不要刷 GitHub 自动生成的 Source code.zip。
-5. 进入系统后按下节核查。异常时在管理器禁用后重启；无法进系统则用安全模式或 Recovery/ADB 禁用该模块，不必清除数据。
-
-## 验证命令
-
-以下在 `adb shell` 后执行（需 root），或将引号内命令传给 `adb shell su -c`：
+在 `adb shell` 中执行：
 
 ```sh
 su -c 'cat /data/adb/modules/raven_thermal_charge_a17/module.prop'
 su -c 'sh /data/adb/modules/raven_thermal_charge_a17/service.sh --once'
 su -c 'tail -n 10 /data/local/tmp/raven_thermal_charge_a17.log'
 su -c 'dumpsys thermalservice'
-su -c 'for n in fcc dc_icl wlc_fcc usbc-port; do echo "$n"; cat /dev/thermal/cdev-by-name/$n/cur_state /dev/thermal/cdev-by-name/$n/max_state; done'
+su -c 'dumpsys android.hardware.thermal.IThermal/default'
 ```
 
-`--once` 输出一次诊断并退出，**不写日志、不控制电源**。正常后台每 5s 检查状态、状态变化或约 60s 记录采样，日志滚动至 `.log.1`，约两个 64KiB 文件加单行余量。记录带符号电池电流、原始温度（0.1°C）、实际 USB 电压/电流、PD 合同能力、PPS 状态、CV 阶段及 cooling states。合同 `max`/缓存 `demand` 不是实测输入；`电池电压×净电池电流` 不是 USB 输入功率。
+冷启动后检查版本、`HAL Ready` 和配置加载情况；普通温度下确认 HAL 中 CPU/GPU 没有 PID 请求、FCC 没有 power-link 请求。**本地边界模型不是这些实机观察的替代品。** 不要对在线设备热重载配置、清零 cdev 或重启 HAL 来伪造解除效果。
 
-墙充对比建议：相同适配器/线材、相近起始温度、熄屏，分别记录 20→60%、60→85% 时间和温度。用无线 ADB 保持墙充连接，不要把电脑 USB 状态与墙充数据混为一谈。高瓦数 PPS 实测需要真实 PPS 充电头，不能用本机 5V 探针或沙箱代替。发现高温、供电角色异常、传感器故障时先停止测试；**不要人为加热电池测试 55°C**。
+充电对比在相近 SOC（约20%起）、相近起始温度、相同线材／适配器下熄屏记录 20→60%、60→85% 时间，保留 Scene 整段曲线和 `.log`／`.log.1`。使用无线 ADB 或充完后导出，避免连接电脑改变供电源。分别测试18W和高瓦数PPS，关注温度与实际功率，不只看峰值。出现烫手、温升过快或电源角色异常立即停止。
 
-## 源码、构建与检查
+## 历史缺陷与验证
 
-- `service.sh`：只读遥测，已删除旧控制器大部分代码。
-- `system/vendor/etc/thermal_info_config*.json`：两份 A17 热控覆盖。
-- `customize.sh`：兼容性检查、模块执行权限。
-- `tests/test_module.py`：服务边界、只读性、配置一致性与安装器回归。
-- `build-release.ps1`：仅打包必要模块文件；测试、Git 和临时产物不入包。
-- `tools/validate_thermal.py`：独立的 HAL 阈值／滞回窗口校验；打包前强制执行，工具本身不进入安装包。
+- 1.1.0／1.2.0 因错误依赖不存在的 battery 节点启动后退出，此前14W不能归功于辅助服务。
+- 1.2.1 已撤回：六处阈值／滞回窗口重叠，用户报告卡开机。1.2.2 修正窗口，用户已确认可以开机。
+- 1.2.3 保留 HAL float32／next-finite hot/cold 滞回校验，打包前失败即阻断。使用 NAN 取消普通阈值而不是堆高温度或关闭 HAL；移除 PID 后只保留紧急硬限制。
+- 回归覆盖普通温度无皮肤限频／FCC请求、52/55°C 紧急边界、无线／USB保护、只读诊断和缺失节点、PD/PPS能力与SOC不封顶、日志轮换、旧版滞回错误及安装兼容性。
+
+## 构建与版本管理
+
+需要 Python 3、POSIX `sh`（Windows 可用 Git Bash）及 PowerShell；无大型下载或 C: 解压缓存。
 
 ```powershell
 python -B -m unittest discover -s tests -v
@@ -117,15 +96,15 @@ sh -n customize.sh
 .\build-release.ps1 -OutputDirectory 'D:\downloads\Thermal\output'
 ```
 
-本次新增 `1.2.2` 修复提交与标签，保留源代码历史；1.2.1 安装包已撤回。以后每次修复增加 PATCH（1.2.3、1.2.4），不重写已发布版本标签。Release 标为实验版并附 SHA256SUMS.txt。本地语义校验、沙箱、打包成功不代表冷启动/HAL 加载已经验证，发布说明必须区分。
+安装 ZIP 仅包含模块必要文件，测试／构建工具不入包。标签按 PATCH 递增（本版1.2.3，后续1.2.4），不改写历史标签；实验版 Release 附 SHA256SUMS.txt。语义校验并非完整目标 HAL 解析器，也不是实机热安全认证。
 
 ## 参考源码与局限
 
-调研参考是公开 `android-gs-raviole-6.1-android16` 的固定提交，不是当前 A17 内核的逐字证明：
+调研参考是公开近似版本，不是当前 A17 内核的逐字证明：
 
-- [google_battery.c：JEITA、MSC、CV](https://android.googlesource.com/kernel/google-modules/bms/+/183509aff980610401869deca9f6ce8836980fe7/google_battery.c)
-- [google_charger.c：最小值投票与冷却状态](https://android.googlesource.com/kernel/google-modules/bms/+/183509aff980610401869deca9f6ce8836980fe7/google_charger.c)
-- [google_cpm.c：下游电流需求与 PPS 选择](https://android.googlesource.com/kernel/google-modules/bms/+/183509aff980610401869deca9f6ce8836980fe7/google_cpm.c)
-- [Pixel Thermal HAL](https://android.googlesource.com/platform/hardware/google/pixel/+/refs/heads/main/thermal/thermal-helper.cpp)
+- [Google battery：原生 JEITA／MSC／CV](https://android.googlesource.com/kernel/google-modules/bms/+/183509aff980610401869deca9f6ce8836980fe7/google_battery.c)
+- [Google charger：投票与 cooling state](https://android.googlesource.com/kernel/google-modules/bms/+/183509aff980610401869deca9f6ce8836980fe7/google_charger.c)
+- [Google CPM：下游电流需求与 PPS](https://android.googlesource.com/kernel/google-modules/bms/+/183509aff980610401869deca9f6ce8836980fe7/google_cpm.c)
+- [Pixel HAL：配置解析、缺省 PID 和硬限制](https://android.googlesource.com/platform/hardware/google/pixel/+/refs/heads/main/thermal/utils/thermal_info.cpp)
 
-源码供审阅，目前未授予统一的再分发许可；vendor 配置及原安装入口保留各自权利与条款，不将第三方代码重新冠以自有许可。
+源码供审阅，目前未授予统一再分发许可；vendor 配置和原安装入口保留各自权利与条款。
